@@ -1,18 +1,123 @@
 package com.local.translator;
-import android.app.Activity; import android.os.*; import android.Manifest; import android.content.*; import android.content.pm.PackageManager; import android.speech.*; import android.view.*; import android.widget.*; import com.google.mlkit.nl.translate.*; import java.util.*;
+
+import android.app.Activity;
+import android.Manifest;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.os.Bundle;
+import android.widget.*;
+import com.google.mlkit.nl.translate.*;
+import com.google.mlkit.common.model.RemoteModelManager;
+import org.json.JSONObject;
+import org.vosk.Model;
+import org.vosk.Recognizer;
+import org.vosk.android.SpeechService;
+import org.vosk.android.RecognitionListener;
+import org.vosk.android.StorageService;
+
 public class MainActivity extends Activity {
- Translator pt, zh; SpeechRecognizer speech; boolean reverse=false, running=false, ready=false; int generation=0; Handler h=new Handler(Looper.getMainLooper()); TextView status, direction, output, history; EditText input; Button start;
- TextView label(LinearLayout l,String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setPadding(0,12,0,12);l.addView(t);return t;}
- Button button(LinearLayout l,String s,Runnable r){Button b=new Button(this);b.setText(s);l.addView(b);b.setOnClickListener(v->r.run());return b;}
- Translator make(String a,String b){return Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(a).setTargetLanguage(b).build());}
- @Override public void onCreate(Bundle b){super.onCreate(b);pt=make(TranslateLanguage.PORTUGUESE,TranslateLanguage.CHINESE);zh=make(TranslateLanguage.CHINESE,TranslateLanguage.PORTUGUESE); ScrollView sc=new ScrollView(this);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(24,24,24,24);sc.addView(l);setContentView(sc);label(l,"中葡离线翻译",26);status=label(l,"首次使用请联网准备模型",15);direction=label(l,"巴西葡语 → 中文",20);button(l,"切换语言方向",()->{stop();reverse=!reverse;direction.setText(reverse?"中文 → 巴西葡语":"巴西葡语 → 中文");});button(l,"下载离线翻译模型",()->{status.setText("正在准备翻译模型…");pt.downloadModelIfNeeded().addOnSuccessListener(x->zh.downloadModelIfNeeded().addOnSuccessListener(y->{ready=true;status.setText("翻译模型已就绪");}).addOnFailureListener(e->status.setText("模型准备失败："+e.getMessage()))).addOnFailureListener(e->status.setText("模型准备失败："+e.getMessage()));});button(l,"准备当前语言离线语音包",()->prepareSpeech());start=button(l,"开始实时语音翻译",()->{if(running)stop();else begin();});label(l,"原文（也可手动输入）",16);input=new EditText(this);input.setMinLines(2);l.addView(input);button(l,"翻译文本",()->translate(input.getText().toString(),reverse));label(l,"翻译结果",16);output=label(l,"",24);button(l,"复制翻译",()->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("translation",output.getText())));label(l,"本次会话记录",16);history=label(l,"",16);button(l,"清空记录",()->history.setText(""));}
- Intent request(){return new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE,reverse?"zh-CN":"pt-BR").putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);}
- boolean create(){if(!SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){status.setText("手机不支持系统离线语音识别，可使用文字翻译");return false;}if(speech==null)speech=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);return true;}
- void prepareSpeech(){stop();if(!create())return;if(Build.VERSION.SDK_INT>=33){speech.triggerModelDownload(request());status.setText("已请求下载语音包，请联网等待系统完成后测试");}else status.setText("请在系统语音识别设置中下载葡语或中文离线包");}
- void begin(){if(!ready){status.setText("请先准备离线翻译模型（已下载时不会重复下载）");return;}if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);return;}if(!create())return;running=true;start.setText("停止语音翻译");listen();}
- void listen(){if(!running||speech==null)return;final int g=generation;speech.setRecognitionListener(new RecognitionListener(){public void onReadyForSpeech(Bundle b){status.setText("正在离线聆听…");}public void onBeginningOfSpeech(){}public void onRmsChanged(float v){}public void onBufferReceived(byte[] b){}public void onEndOfSpeech(){}public void onEvent(int e,Bundle b){}public void onPartialResults(Bundle b){if(running&&g==generation){String s=first(b);if(!s.isEmpty())input.setText(s);}}public void onResults(Bundle b){if(!running||g!=generation)return;String s=first(b);if(!s.isEmpty()){input.setText(s);translate(s,reverse);}h.postDelayed(()->{if(g==generation)listen();},450);}public void onError(int e){if(!running||g!=generation)return;if(e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT){h.postDelayed(()->{if(g==generation)listen();},650);}else{stop();status.setText("离线识别失败（"+e+"），请检查语音包及系统支持");}}});try{speech.startListening(request());}catch(Exception e){stop();status.setText("无法启动离线识别");}}
- String first(Bundle b){ArrayList<String> a=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);return a==null||a.isEmpty()?"":a.get(0);}
- void translate(String s,boolean r){if(s.trim().isEmpty())return;if(!ready){status.setText("请先准备翻译模型");return;}(r?zh:pt).translate(s).addOnSuccessListener(t->{output.setText(t);history.append(s+"\n"+t+"\n────────\n");}).addOnFailureListener(e->status.setText("翻译失败："+e.getMessage()));}
- void stop(){running=false;generation++;h.removeCallbacksAndMessages(null);if(speech!=null){speech.destroy();speech=null;}if(start!=null)start.setText("开始实时语音翻译");if(status!=null)status.setText("已停止");}
- @Override protected void onPause(){super.onPause();stop();} @Override protected void onDestroy(){super.onDestroy();pt.close();zh.close();}
+    Translator pt, zh;
+    Model speechModel;
+    Recognizer recognizer;
+    SpeechService speech;
+    boolean reverse, running, loading, ready, destroyed;
+    int generation;
+    TextView status, direction, output, history;
+    EditText input;
+    Button start;
+    TextView label(LinearLayout l,String s,int size) {
+        TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setPadding(0,12,0,12); l.addView(t); return t;
+    }
+    Button button(LinearLayout l,String s,Runnable r) {
+        Button b=new Button(this); b.setText(s); l.addView(b); b.setOnClickListener(v->r.run()); return b;
+    }
+    Translator make(String a,String b) {
+        return Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(a).setTargetLanguage(b).build());
+    }
+    @Override public void onCreate(Bundle b) {
+        super.onCreate(b);
+        pt=make(TranslateLanguage.PORTUGUESE,TranslateLanguage.CHINESE);
+        zh=make(TranslateLanguage.CHINESE,TranslateLanguage.PORTUGUESE);
+        ScrollView sc=new ScrollView(this);
+        LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(24,24,24,24); sc.addView(l); setContentView(sc);
+        label(l,"中葡离线翻译 V1.1",26);
+        status=label(l,"本地语音引擎已内置；正在检查文字翻译模型",15);
+        direction=label(l,"巴西葡语 → 中文",20);
+        button(l,"切换语言方向",()->{stop(); reverse=!reverse; direction.setText(reverse?"中文 → 巴西葡语":"巴西葡语 → 中文");});
+        button(l,"下载或检查离线文字翻译模型",()->prepareTranslation());
+        label(l,"语音模型已随 APP 安装，无需系统语音包",14);
+        start=button(l,"开始本地语音翻译",()->{if(running||loading)stop();else begin();});
+        label(l,"原文（也可手动输入）",16); input=new EditText(this); input.setMinLines(2); l.addView(input);
+        button(l,"翻译文本",()->translate(input.getText().toString(),reverse));
+        label(l,"翻译结果",16); output=label(l,"",24);
+        button(l,"复制翻译",()->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("translation",output.getText())));
+        label(l,"本次会话记录",16); history=label(l,"",16); button(l,"清空记录",()->history.setText(""));
+        checkTranslation();
+    }
+    void checkTranslation() {
+        RemoteModelManager manager=RemoteModelManager.getInstance();
+        manager.isModelDownloaded(new TranslateRemoteModel.Builder(TranslateLanguage.PORTUGUESE).build())
+            .addOnSuccessListener(p->manager.isModelDownloaded(new TranslateRemoteModel.Builder(TranslateLanguage.CHINESE).build())
+                .addOnSuccessListener(c->{if(destroyed)return; ready=p&&c; if(!running&&!loading)status.setText(ready?"离线翻译模型已就绪":"首次使用请联网下载文字翻译模型");})
+                .addOnFailureListener(e->{if(!destroyed)status.setText("请点击检查离线文字翻译模型");}))
+            .addOnFailureListener(e->{if(!destroyed)status.setText("请点击检查离线文字翻译模型");});
+    }
+    void prepareTranslation(){
+        status.setText("正在准备文字翻译模型…");
+        pt.downloadModelIfNeeded().addOnSuccessListener(x->zh.downloadModelIfNeeded()
+          .addOnSuccessListener(y->{if(!destroyed){ready=true;status.setText("文字翻译模型已就绪，可关闭网络");}})
+          .addOnFailureListener(e->{if(!destroyed)status.setText("模型准备失败："+e.getMessage());}))
+          .addOnFailureListener(e->{if(!destroyed)status.setText("模型准备失败："+e.getMessage());});
+    }
+    void begin(){
+        if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);return;
+        }
+        final int session=++generation; final boolean r=reverse;
+        loading=true; start.setText("取消加载"); status.setText("正在加载内置"+(r?"中文":"巴西葡语")+"语音模型…");
+        String asset=r?"vosk-model-small-cn-0.22":"vosk-model-small-pt-0.3";
+        StorageService.unpack(this,asset,"speech-"+(r?"zh":"pt"),
+          model->{
+            if(destroyed||session!=generation){model.close();return;}
+            speechModel=model;
+            try {
+                recognizer=new Recognizer(model,16000.0f);
+                speech=new SpeechService(recognizer,16000.0f);
+                loading=false;running=true; start.setText("停止语音翻译");
+                status.setText(ready?"本地离线聆听中…":"本地离线聆听中；文字翻译模型尚未准备");
+                if(!speech.startListening(new RecognitionListener(){
+                    public void onPartialResult(String json){if(active(session)){String s=read(json,"partial");if(!s.isEmpty())input.setText(s);}}
+                    public void onResult(String json){if(active(session))accept(json,r);}
+                    public void onFinalResult(String json){if(active(session))accept(json,r);}
+                    public void onError(Exception e){if(active(session)){stop();status.setText("本地录音或识别失败："+e.getMessage());}}
+                    public void onTimeout(){if(active(session))stop();}
+                })){stop();status.setText("本地语音引擎未能开始录音");}
+            }catch(Exception | LinkageError e){stop();status.setText("本地语音引擎启动失败："+e.getMessage());}
+          },
+          e->{if(!destroyed&&session==generation){stop();status.setText("内置语音模型加载失败："+e.getMessage());}});
+    }
+    boolean active(int session){return !destroyed&&running&&session==generation;}
+    String read(String json,String key){try{return new JSONObject(json).optString(key,"").trim();}catch(Exception e){return "";}}
+    void accept(String json,boolean r){String s=read(json,"text");if(!s.isEmpty()){input.setText(s);translate(s,r);}}
+    void translate(String s,boolean r){
+        if(s.trim().isEmpty())return;
+        if(!ready){status.setText("语音已识别；请先下载文字翻译模型");return;}
+        (r?zh:pt).translate(s).addOnSuccessListener(t->{if(!destroyed){output.setText(t);history.append(s+"\n"+t+"\n────────\n");}})
+            .addOnFailureListener(e->{if(!destroyed)status.setText("翻译失败："+e.getMessage());});
+    }
+    void stop(){
+        running=false;loading=false;generation++;
+        if(speech!=null){speech.stop();speech.shutdown();speech=null;}
+        if(recognizer!=null){recognizer.close();recognizer=null;}
+        if(speechModel!=null){speechModel.close();speechModel=null;}
+        if(start!=null)start.setText("开始本地语音翻译");
+        if(status!=null)status.setText("已停止");
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(code,permissions,results);
+        if(code==1&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)begin();
+        else if(code==1)status.setText("请授权麦克风后重试");
+    }
+    @Override protected void onPause(){super.onPause();stop();}
+    @Override protected void onDestroy(){destroyed=true;stop();pt.close();zh.close();super.onDestroy();}
 }

@@ -36,7 +36,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Bundle offline speech models
+        shell: bash
+        run: |
+          mkdir -p app/src/main/assets
+          for model in vosk-model-small-pt-0.3 vosk-model-small-cn-0.22; do
+            curl -fL --retry 3 --connect-timeout 30 --max-time 300 "https://alphacephei.com/vosk/models/$model.zip" -o "/tmp/$model.zip"
+            unzip -q "/tmp/$model.zip" -d app/src/main/assets
+            test -f "app/src/main/assets/$model/am/final.mdl"
+            printf '%s\n' "$model" > "app/src/main/assets/$model/uuid"
+          done
       - run: gradle --no-daemon assembleDebug
+      - name: Verify both embedded speech models
+        run: |
+          python3 -c "import zipfile; z=zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk'); assert all('assets/'+m+'/am/final.mdl' in z.namelist() for m in ['vosk-model-small-pt-0.3','vosk-model-small-cn-0.22'])"
       - uses: actions/upload-artifact@v4
         with:
           name: OfflineTranslator-APK
