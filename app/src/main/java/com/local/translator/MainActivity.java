@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     TextView status, direction, output, history;
     EditText input;
     Button start;
+    AppUpdater updater;
     TextView label(LinearLayout l,String s,int size) {
         TextView t=new TextView(this); t.setText(s); t.setTextSize(size); t.setPadding(0,12,0,12); l.addView(t); return t;
     }
@@ -40,7 +41,9 @@ public class MainActivity extends Activity {
         zh=make(TranslateLanguage.CHINESE,TranslateLanguage.PORTUGUESE);
         ScrollView sc=new ScrollView(this);
         LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(24,24,24,24); sc.addView(l); setContentView(sc);
-        label(l,"中葡离线翻译 V1.1",26);
+        label(l,"中葡离线翻译 V"+BuildConfig.VERSION_NAME,26);
+        updater=new AppUpdater(this);
+        button(l,"检查更新",()->updater.check(true));
         status=label(l,"本地语音引擎已内置；正在检查文字翻译模型",15);
         direction=label(l,"巴西葡语 → 中文",20);
         button(l,"切换语言方向",()->{stop(); reverse=!reverse; direction.setText(reverse?"中文 → 巴西葡语":"巴西葡语 → 中文");});
@@ -53,6 +56,7 @@ public class MainActivity extends Activity {
         button(l,"复制翻译",()->((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("translation",output.getText())));
         label(l,"本次会话记录",16); history=label(l,"",16); button(l,"清空记录",()->history.setText(""));
         checkTranslation();
+        updater.check(false);
     }
     void checkTranslation() {
         RemoteModelManager manager=RemoteModelManager.getInstance();
@@ -118,6 +122,7 @@ public class MainActivity extends Activity {
         if(code==1&&results.length>0&&results[0]==PackageManager.PERMISSION_GRANTED)begin();
         else if(code==1)status.setText("请授权麦克风后重试");
     }
+    @Override protected void onResume(){super.onResume();if(updater!=null)updater.resume();}
     @Override protected void onPause(){super.onPause();stop();}
     @Override protected void onDestroy(){destroyed=true;stop();pt.close();zh.close();super.onDestroy();}
 }

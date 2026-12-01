@@ -3,6 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+concurrency:
+  group: apk-build-${{ github.ref }}
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -55,3 +58,57 @@ jobs:
           name: OfflineTranslator-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check release signing configuration
+        id: signing
+        env:
+          APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$APK_KEYSTORE_BASE64" && -n "$APK_KEYSTORE_PASSWORD" && -n "$APK_KEY_ALIAS" && -n "$APK_KEY_PASSWORD" ]]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Stable signing secrets not configured; debug artifact available, no release published."
+          fi
+      - uses: actions/download-artifact@v4
+        if: steps.signing.outputs.configured == 'true'
+        with:
+          name: OfflineTranslator-APK
+          path: input
+      - name: Sign and publish versioned APK
+        if: steps.signing.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          VERSION="$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)"
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release exists; increment app version before publishing an update."
+            exit 0
+          fi
+          umask 077
+          KEY="$(mktemp)"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$KEY"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SIGNER="$(find "$SDK/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -x "$SIGNER"
+          "$SIGNER" sign --ks "$KEY" --ks-key-alias "$APK_KEY_ALIAS" --ks-pass env:APK_KEYSTORE_PASSWORD --key-pass env:APK_KEY_PASSWORD --out OfflineTranslator.apk input/app-debug.apk
+          "$SIGNER" verify --verbose OfflineTranslator.apk
+          gh release create "v$VERSION" OfflineTranslator.apk --target "$GITHUB_SHA" --title "中葡离线翻译 v$VERSION" --notes "离线语音识别及应用内更新。签名版本用于后续覆盖升级。首次联网准备文字模型。"
