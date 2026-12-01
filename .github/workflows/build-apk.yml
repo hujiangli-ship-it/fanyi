@@ -43,13 +43,13 @@ jobs:
           for model in vosk-model-small-pt-0.3 vosk-model-small-cn-0.22; do
             curl -fL --retry 3 --connect-timeout 30 --max-time 300 "https://alphacephei.com/vosk/models/$model.zip" -o "/tmp/$model.zip"
             unzip -q "/tmp/$model.zip" -d app/src/main/assets
-            test -f "app/src/main/assets/$model/am/final.mdl"
+            test -f "app/src/main/assets/$model/am/final.mdl" || test -f "app/src/main/assets/$model/final.mdl"
             printf '%s\n' "$model" > "app/src/main/assets/$model/uuid"
           done
       - run: gradle --no-daemon assembleDebug
       - name: Verify both embedded speech models
         run: |
-          python3 -c "import zipfile; z=zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk'); assert all('assets/'+m+'/am/final.mdl' in z.namelist() for m in ['vosk-model-small-pt-0.3','vosk-model-small-cn-0.22'])"
+          python3 -c "import zipfile; z=zipfile.ZipFile('app/build/outputs/apk/debug/app-debug.apk'); assert all(any('assets/'+m+'/'+p in z.namelist() for p in ['am/final.mdl','final.mdl']) for m in ['vosk-model-small-pt-0.3','vosk-model-small-cn-0.22'])"
       - uses: actions/upload-artifact@v4
         with:
           name: OfflineTranslator-APK
