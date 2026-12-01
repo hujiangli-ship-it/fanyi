@@ -1,0 +1,5 @@
+plugins { id 'com.android.application' }
+android { namespace 'com.local.translator'; compileSdk 35
+ defaultConfig { applicationId 'com.local.translator'; minSdk 31; targetSdk 34; versionCode 1; versionName '1.0' }
+}
+dependencies { implementation 'com.google.mlkit:translate:17.0.3' }
